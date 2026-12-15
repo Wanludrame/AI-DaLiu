@@ -11,8 +11,12 @@ $backupDir = Join-Path $env:LOCALAPPDATA 'DailyDaLiu\schedule-backups'
 function Test-FileAction($task, $file) {
     if (@($task.Actions).Count -ne 1) { return $false }
     $action = $task.Actions[0]
-    if (!$action.Arguments -or $action.Execute -notmatch '(?i)(^|[\\/])(?:powershell|pwsh)(?:\.exe)?"?$') { return $false }
+    if (!$action.Arguments) { return $false }
     $command = [Environment]::ExpandEnvironmentVariables($action.Arguments)
+    if ($action.Execute -match '(?i)(^|[\\/])conhost(?:\.exe)?"?$') {
+        # conhost --headless powershell.exe ... wrapper (existing publisher uses this shape)
+        if ($command -notmatch '(?i)(?:^|\s)(?:"[^"]*[\\/])?(?:powershell|pwsh)(?:\.exe)?"?(?:\s|-)') { return $false }
+    } elseif ($action.Execute -notmatch '(?i)(^|[\\/])(?:powershell|pwsh)(?:\.exe)?"?$') { return $false }
     return $command -match ('(?i)(?:^|\s)-File\s+"?' + [regex]::Escape($file) + '"?(?:\s|$)')
 }
 function Set-StoryAction($task, $action) {
@@ -65,7 +69,10 @@ $record = [pscustomobject]@{Computer=$env:COMPUTERNAME;Root=$root;Tasks=$records
 $record | ConvertTo-Json -Depth 4 | Out-File -LiteralPath $backup -Encoding utf8 -NoClobber
 Write-Output "Backup: $backup"
 foreach ($t in $tasks) {
-    $argsNew = '-NoProfile -NonInteractive -File "{0}" -Mode Publish -Python "{1}"' -f $launcher,$exe
+    $argsNew = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Mode Publish -Python "{1}"' -f $launcher,$exe
+    if ($t.Actions[0].Execute -match '(?i)(^|[\\/])conhost(?:\.exe)?"?$') {
+        $argsNew = '--headless powershell.exe -WindowStyle Hidden ' + $argsNew
+    }
     $action = New-ScheduledTaskAction -Execute $t.Actions[0].Execute -Argument $argsNew -WorkingDirectory $root
     Set-StoryAction $t $action
 }
